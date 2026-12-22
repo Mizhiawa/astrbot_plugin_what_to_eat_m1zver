@@ -24,8 +24,9 @@ def parse_pull_count(message_text: str, keywords: list[str]) -> int:
         return 0
 
     max_count = 0
-    for kw in keywords:
-        # 关键词后紧跟乘号标记 + 数字
+    for kw in sorted(keywords, key=len, reverse=True):
+        if not kw:
+            continue
         pattern = re.compile(re.escape(kw) + r"\s*[x×X*]\s*(\d+)")
         for match in pattern.finditer(message_text):
             max_count = max(max_count, int(match.group(1)))

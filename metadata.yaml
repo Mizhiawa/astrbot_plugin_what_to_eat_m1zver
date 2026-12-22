@@ -1,6 +1,6 @@
 name: astrbot_plugin_what_to_eat_m1zver
-desc: 一款为 AstrBot 开发的简单有趣的插件，帮助大学生解决每天最头疼的问题——今天吃什么？
+desc: 适配 AstrBot + SnowLuma 的吃什么/喝什么推荐插件，不阻断上下文与主链 LLM，支持主流奶茶咖啡品牌单品定向抽签与无重复连抽。
 author: C₂₂H₂₅NO₆
-version: 1.4.0
-repo: https://github.com/Sisyphbaous-DT-Project/astrbot_plugin_what_to_eat
-display_name: 是啊，吃什么
+version: 2.0.0
+repo: https://github.com/Mizhiawa/astrbot_plugin_what_to_eat_m1zver
+display_name: 今天吃什么

@@ -14,7 +14,9 @@ if TYPE_CHECKING:
 
 
 class ImageManager:
-    """管理食物图片，支持从文件夹自动扫描和配置两种方式。"""
+    """管理食物/饮品配图，支持从文件夹自动扫描和 WebUI 配置上传两种方式。"""
+
+    IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"}
 
     def __init__(self, config: AstrBotConfig, plugin_dir: str) -> None:
         """
@@ -28,32 +30,25 @@ class ImageManager:
         self.plugin_dir = plugin_dir
         self.images_dir = os.path.join(plugin_dir, "images")
 
-        # 从文件夹扫描图片
         self.scanned_images = self._scan_images_folder()
-
-        # 从配置读取上传的图片
         self.config_images = self._scan_config_images(config)
-
-        # 合并两个来源的图片
         self.all_images = self._merge_images(self.scanned_images, self.config_images)
 
         logger.info(
             f"图片管理器初始化完成: "
-            f"文件夹扫描 {len(self.scanned_images)} 个, "
-            f"配置上传 {len(self.config_images)} 个"
+            f"文件夹扫描 {len(self.scanned_images)} 项, "
+            f"配置上传 {len(self.config_images)} 项"
         )
 
     def _scan_images_folder(self) -> dict[str, list[str]]:
         """
-        扫描 images 文件夹，根据文件名匹配食物。
+        扫描 images 文件夹，根据文件名匹配食物/饮品。
 
-        文件名格式：
+        支持文件名格式：
         - 黄焖鸡米饭.jpg
         - 黄焖鸡米饭_1.jpg
-        - 黄焖鸡米饭-1.jpg
-
-        Returns:
-            食物名到图片路径列表的映射
+        - 霸王茶姬-伯牙绝弦.png
+        - 霸王茶姬-伯牙绝弦_1.png
         """
         result: dict[str, list[str]] = {}
 
@@ -61,103 +56,55 @@ class ImageManager:
             logger.debug(f"图片目录不存在: {self.images_dir}")
             return result
 
-        # 支持的图片格式
-        image_extensions = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"}
-
         try:
             for filename in os.listdir(self.images_dir):
                 filepath = os.path.join(self.images_dir, filename)
-
-                # 跳过目录
                 if not os.path.isfile(filepath):
                     continue
 
-                # 检查扩展名
                 ext = os.path.splitext(filename)[1].lower()
-                if ext not in image_extensions:
+                if ext not in self.IMAGE_EXTENSIONS:
                     continue
 
-                # 从文件名提取食物名
-                # 支持格式：食物名.jpg、食物名_1.jpg、食物名-1.jpg
-                food_name = self._extract_food_name(filename)
-
-                if food_name:
-                    if food_name not in result:
-                        result[food_name] = []
-                    result[food_name].append(filepath)
-
+                item_name = self._extract_item_name(filename)
+                if item_name:
+                    result.setdefault(item_name, []).append(filepath)
         except OSError as e:
             logger.warning(f"扫描图片目录失败: {e}")
 
-        # 对每个食物的图片列表排序，保持顺序一致
-        for food_name in result:
-            result[food_name].sort()
+        for item_name in result:
+            result[item_name].sort()
 
         return result
 
-    def _extract_food_name(self, filename: str) -> str | None:
-        """
-        从文件名提取食物名称。
-
-        Args:
-            filename: 文件名（不含路径）
-
-        Returns:
-            食物名称，如果无法提取则返回 None
-        """
-        # 移除扩展名
+    @staticmethod
+    def _extract_item_name(filename: str) -> str | None:
+        """从文件名提取项目名称（移除扩展名与末尾的 _数字 / -数字 序号后缀）。"""
         name_without_ext = os.path.splitext(filename)[0]
+        cleaned_name = re.sub(r"[_-]\d+$", "", name_without_ext).strip()
+        return cleaned_name or None
 
-        # 移除序号后缀（_1、_2、-1、-2 等）
-        # 匹配末尾的 _数字 或 -数字
-        cleaned_name = re.sub(r"[_-]\d+$", "", name_without_ext)
-
-        if cleaned_name.strip():
-            return cleaned_name.strip()
-
-        return None
-
-    def has_images(self, food_name: str) -> bool:
-        """
-        检查食物是否有图片。
-
-        Args:
-            food_name: 食物名称
-
-        Returns:
-            是否有图片（扫描到的或配置的）
-        """
-        if not food_name:
+    def has_images(self, item_name: str) -> bool:
+        """检查项目是否有绑定图片。"""
+        if not item_name:
             return False
+        return bool(self.all_images.get(item_name.strip()))
 
-        food_name_stripped = food_name.strip()
-
-        # 检查所有图片（扫描的+配置的）
-        if food_name_stripped in self.all_images:
-            return len(self.all_images[food_name_stripped]) > 0
-
-        return False
-
-    def get_random_image(self, food_name: str) -> str | None:
-        """
-        获取食物的随机图片路径。
-
-        Args:
-            food_name: 食物名称
-
-        Returns:
-            图片的绝对路径，如果没有则返回 None
-        """
-        if not food_name:
+    def get_random_image(self, item_name: str) -> str | None:
+        """获取项目的随机可用图片路径（兼容 "品牌-产品名" 与纯名称）。"""
+        if not item_name:
             return None
 
-        food_name_stripped = food_name.strip()
+        key = item_name.strip()
+        image_paths = self.all_images.get(key)
 
-        # 使用所有图片（扫描的+配置的）
-        image_paths = self.all_images.get(food_name_stripped)
+        # 若未直接匹配 "品牌-产品名"，尝试按产品名部分匹配
+        if not image_paths and "-" in key:
+            product_only = key.split("-", 1)[1].strip()
+            if product_only:
+                image_paths = self.all_images.get(product_only)
 
         if image_paths:
-            # 过滤掉不存在的文件（可能被删除了）
             existing_paths = [p for p in image_paths if os.path.isfile(p)]
             if existing_paths:
                 return random.choice(existing_paths)
@@ -165,27 +112,13 @@ class ImageManager:
         return None
 
     def get_all_foods_with_images(self) -> list[str]:
-        """
-        获取所有有图片配置的食物名称列表。
-
-        Returns:
-            食物名称列表
-        """
+        """获取所有有图片配置的项目名称列表。"""
         return list(self.all_images.keys())
 
-    def _scan_config_images(self, config) -> dict[str, list[str]]:
-        """
-        从配置中读取上传的图片。
-
-        Args:
-            config: 插件配置
-
-        Returns:
-            食物名到图片路径列表的映射
-        """
+    def _scan_config_images(self, config: AstrBotConfig) -> dict[str, list[str]]:
+        """从配置中读取 WebUI 上传的图片。"""
         result: dict[str, list[str]] = {}
 
-        # 获取上传的图片列表
         uploaded_images = config.get("uploaded_images", [])
         if not uploaded_images or not isinstance(uploaded_images, list):
             return result
@@ -194,68 +127,46 @@ class ImageManager:
             if not isinstance(filepath, str) or not filepath.strip():
                 continue
 
-            # 获取文件名（不含路径）
             filename = os.path.basename(filepath)
-
-            # 从文件名提取食物名
-            food_name = self._extract_food_name(filename)
-
-            if food_name:
-                # 转换为绝对路径
-                full_path = self._get_full_path(filepath)
-
-                if food_name not in result:
-                    result[food_name] = []
-                result[food_name].append(full_path)
+            item_name = self._extract_item_name(filename)
+            if item_name:
+                full_path = self._resolve_path(filepath.strip())
+                result.setdefault(item_name, []).append(full_path)
 
         return result
 
-    def _get_full_path(self, relative_path: str) -> str:
-        """
-        将相对路径转换为绝对路径。
+    def _resolve_path(self, raw_path: str) -> str:
+        """将配置中的路径解析为可用绝对路径，兼容 Linux Docker 下的不同数据目录结构。"""
+        if os.path.isabs(raw_path):
+            return raw_path
 
-        Args:
-            relative_path: 相对于插件目录的路径（如 files/xxx/yyy.jpg）
+        # 常见候选根目录：插件目录、插件上级 data/plugins、data 目录、当前工作目录
+        plugin_parent = os.path.dirname(self.plugin_dir)
+        data_root = os.path.dirname(plugin_parent)
+        candidates = [
+            os.path.join(self.plugin_dir, raw_path),
+            os.path.join(data_root, raw_path),
+            os.path.join(os.getcwd(), raw_path),
+            os.path.join(os.getcwd(), "data", raw_path),
+        ]
+        for candidate in candidates:
+            if os.path.isfile(candidate):
+                return candidate
 
-        Returns:
-            绝对路径
-        """
-        # 如果已经是绝对路径，直接返回
-        if os.path.isabs(relative_path):
-            return relative_path
+        return candidates[0]
 
-        # 相对于插件数据目录（files/ 在插件数据目录下）
-        # AstrBot 上传的文件保存在 data/plugins/插件名/files/
-        return os.path.join(self.plugin_dir, relative_path)
-
+    @staticmethod
     def _merge_images(
-        self,
         scanned: dict[str, list[str]],
-        config: dict[str, list[str]]
+        config: dict[str, list[str]],
     ) -> dict[str, list[str]]:
-        """
-        合并文件夹扫描和配置上传的图片。
+        """合并文件夹扫描与配置上传的图片映射。"""
+        result: dict[str, list[str]] = {k: list(v) for k, v in scanned.items()}
+        for item_name, image_paths in config.items():
+            result.setdefault(item_name, []).extend(image_paths)
 
-        Args:
-            scanned: 文件夹扫描的图片
-            config: 配置上传的图片
-
-        Returns:
-            合并后的图片映射
-        """
-        result = dict(scanned)  # 复制扫描的图片
-
-        # 合并配置上传的图片
-        for food_name, image_paths in config.items():
-            if food_name not in result:
-                result[food_name] = []
-            result[food_name].extend(image_paths)
-
-        # 去重并排序
-        for food_name in result:
-            # 使用 dict.fromkeys 去重保持顺序
-            result[food_name] = list(dict.fromkeys(result[food_name]))
-            result[food_name].sort()
+        for item_name in result:
+            result[item_name] = sorted(dict.fromkeys(result[item_name]))
 
         return result
 
@@ -264,4 +175,4 @@ class ImageManager:
         self.scanned_images = self._scan_images_folder()
         self.config_images = self._scan_config_images(self.config)
         self.all_images = self._merge_images(self.scanned_images, self.config_images)
-        logger.info(f"图片配置已重载: {len(self.all_images)} 个食物有图片")
+        logger.info(f"图片配置已重载: {len(self.all_images)} 个项目有图片")

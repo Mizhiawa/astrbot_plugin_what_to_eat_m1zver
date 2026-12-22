@@ -39,6 +39,7 @@ New-Item -ItemType Directory -Path $stagingRoot -Force | Out-Null
 $includeFiles = @(
     "__init__.py",
     "_conf_schema.json",
+    "default_data.py",
     "food_data.py",
     "image_manager.py",
     "LICENSE",
